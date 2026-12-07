@@ -1,4 +1,3 @@
-
 #include "Persistencia.hpp"
 
 #include <cerrno>
@@ -7,6 +6,7 @@
 #include <iomanip>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -168,13 +168,13 @@ Persistencia::ResultadoCarga Persistencia::carregar(
         if (errno == ENOENT) {
             return ARQUIVO_AUSENTE;
         }
-        return ERRO_ABERTURA;
+        throw std::runtime_error("Não foi possível abrir o arquivo de dados.");
     }
     std::fclose(arquivo);
 
     std::ifstream entrada(caminho_.c_str());
     if (!entrada.is_open()) {
-        return ERRO_ABERTURA;
+        throw std::runtime_error("Não foi possível ler o arquivo de dados.");
     }
 
     ControleGastos temporario;
@@ -192,7 +192,7 @@ Persistencia::ResultadoCarga Persistencia::carregar(
         }
         if (!encontrouCabecalho) {
             if (linha != CABECALHO) {
-                return ERRO_FORMATO;
+                throw std::runtime_error("Cabeçalho inválido no arquivo de dados.");
             }
             encontrouCabecalho = true;
             continue;
@@ -202,39 +202,39 @@ Persistencia::ResultadoCarga Persistencia::carregar(
         }
         if (comecaCom(linha, "C;")) {
             if (!lendoCategorias) {
-                return ERRO_FORMATO;
+                throw std::runtime_error("Categoria inválida no arquivo de dados.");
             }
             if (!carregarCategoria(linha, temporario, nomesPorCodigo)) {
-                return ERRO_FORMATO;
+                throw std::runtime_error("Categoria inválida no arquivo de dados.");
             }
         } else if (comecaCom(linha, "G;")) {
             lendoCategorias = false;
             if (!carregarGasto(linha, temporario, nomesPorCodigo)) {
-                return ERRO_FORMATO;
+                throw std::runtime_error("Gasto inválido no arquivo de dados.");
             }
         } else {
-            return ERRO_FORMATO;
+            throw std::runtime_error("Registro desconhecido no arquivo de dados.");
         }
     }
 
     if (!entrada.eof() && entrada.fail()) {
-        return ERRO_ABERTURA;
+        throw std::runtime_error("Falha durante a leitura do arquivo de dados.");
     }
     if (!encontrouCabecalho) {
-        return ERRO_FORMATO;
+        throw std::runtime_error("O arquivo de dados está vazio ou incompleto.");
     }
 
     controle = temporario;
     return CARGA_OK;
 }
 
-bool Persistencia::salvar(const ControleGastos& controle) const {
+void Persistencia::salvar(const ControleGastos& controle) const {
     std::vector<Categoria> categorias = controle.categorias();
     std::map<std::string, int> codigos;
 
     for (std::vector<Categoria>::size_type i = 0; i < categorias.size(); ++i) {
         if (contemPontoEVirgula(categorias[i].nome())) {
-            return false;
+            throw std::invalid_argument("O nome da categoria contém ';'.");
         }
         codigos[Gasto::normalizar(categorias[i].nome())] =
             static_cast<int>(i + 1);
@@ -243,18 +243,18 @@ bool Persistencia::salvar(const ControleGastos& controle) const {
     std::vector<Gasto> gastos = controle.gastos();
     for (std::vector<Gasto>::size_type i = 0; i < gastos.size(); ++i) {
         if (contemPontoEVirgula(gastos[i].descricao())) {
-            return false;
+            throw std::invalid_argument("A descrição do gasto contém ';'.");
         }
         if (codigos.find(Gasto::normalizar(gastos[i].categoria())) ==
             codigos.end()) {
-            return false;
+            throw std::runtime_error("Um gasto referencia uma categoria inexistente.");
         }
     }
 
     std::string temporario = caminho_ + ".tmp";
     std::ofstream saida(temporario.c_str());
     if (!saida.is_open()) {
-        return false;
+        throw std::runtime_error("Não foi possível criar o arquivo temporário.");
     }
 
     saida << CABECALHO << "\n";
@@ -262,11 +262,6 @@ bool Persistencia::salvar(const ControleGastos& controle) const {
         saida << "C;" << (i + 1) << ";"
               << std::setprecision(17) << categorias[i].limite() << ";"
               << categorias[i].nome() << "\n";
-        if (!saida.good()) {
-            saida.close();
-            std::remove(temporario.c_str());
-            return false;
-        }
     }
 
     for (std::vector<Gasto>::size_type i = 0; i < gastos.size(); ++i) {
@@ -275,25 +270,19 @@ bool Persistencia::salvar(const ControleGastos& controle) const {
               << std::setprecision(17) << gastos[i].valor() << ";"
               << gastos[i].data().toString() << ";"
               << gastos[i].descricao() << "\n";
-        if (!saida.good()) {
-            saida.close();
-            std::remove(temporario.c_str());
-            return false;
-        }
     }
 
     saida.close();
     if (saida.fail()) {
         std::remove(temporario.c_str());
-        return false;
+        throw std::runtime_error("Falha ao escrever os dados no arquivo temporário.");
     }
 
-    // No Linux, rename substitui o destino atomicamente.
-    // Se falhar, o arquivo original permanece intacto.
+    // No Linux, rename substitui o destino atomicamente. O original nunca é
+    // removido antes da troca; se ela falhar, os dados anteriores permanecem.
     if (std::rename(temporario.c_str(), caminho_.c_str()) != 0) {
         std::remove(temporario.c_str());
-        return false;
+        throw std::runtime_error("Não foi possível substituir o arquivo de dados.");
     }
 
-    return true;
 }

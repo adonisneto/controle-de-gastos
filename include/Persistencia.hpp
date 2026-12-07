@@ -9,15 +9,15 @@ class Persistencia {
 public:
     enum ResultadoCarga {
         CARGA_OK,
-        ARQUIVO_AUSENTE,
-        ERRO_ABERTURA,
-        ERRO_FORMATO
+        ARQUIVO_AUSENTE
     };
 
     Persistencia(const std::string& caminho);
 
+    // Arquivo ausente significa primeira execução. Outros erros são lançados
+    // como exceções para a interface decidir como reagir.
     ResultadoCarga carregar(ControleGastos& controle) const;
-    bool salvar(const ControleGastos& controle) const;
+    void salvar(const ControleGastos& controle) const;
     std::string caminho() const;
 
 private:

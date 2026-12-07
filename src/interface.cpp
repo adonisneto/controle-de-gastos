@@ -3,6 +3,7 @@
 #include <ctime>
 #include <iomanip>
 #include <iostream>
+#include <stdexcept>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -33,19 +34,17 @@ static bool contemPontoEVirgula(const std::string& texto) {
     return texto.find(';') != std::string::npos;
 }
 
-static bool interpretarInteiro(const std::string& linha, int& valor) {
+static int interpretarInteiro(const std::string& linha) {
     std::istringstream fluxo(linha);
+    int valor;
     char sobra;
-    if (!(fluxo >> valor)) {
-        return false;
+    if (!(fluxo >> valor) || (fluxo >> sobra)) {
+        throw std::invalid_argument("Digite um número inteiro válido.");
     }
-    if (fluxo >> sobra) {
-        return false;
-    }
-    return true;
+    return valor;
 }
 
-static bool interpretarNumero(const std::string& linha, double& valor) {
+static double interpretarNumero(const std::string& linha) {
     std::string texto = linha;
     for (std::string::size_type i = 0; i < texto.size(); ++i) {
         if (texto[i] == ',') {
@@ -53,14 +52,12 @@ static bool interpretarNumero(const std::string& linha, double& valor) {
         }
     }
     std::istringstream fluxo(texto);
+    double valor;
     char sobra;
-    if (!(fluxo >> valor)) {
-        return false;
+    if (!(fluxo >> valor) || (fluxo >> sobra)) {
+        throw std::invalid_argument("Digite um número válido.");
     }
-    if (fluxo >> sobra) {
-        return false;
-    }
-    return true;
+    return valor;
 }
 
 static void mostrarCategorias(const ControleGastos& controle) {
@@ -134,8 +131,10 @@ static void cadastrarGasto(ControleGastos& controle, bool gravacaoPermitida) {
         if (!lerLinha(linha)) {
             return;
         }
-        if (!interpretarNumero(linha, valor)) {
-            std::cout << "Erro: digite um número válido." << std::endl;
+        try {
+            valor = interpretarNumero(linha);
+        } catch (const std::invalid_argument& erro) {
+            std::cout << "Erro: " << erro.what() << std::endl;
             continue;
         }
         if (valor > 0) {
@@ -274,8 +273,10 @@ static void definirLimite(ControleGastos& controle, bool gravacaoPermitida) {
             return;
         }
         double valor;
-        if (!interpretarNumero(linha, valor)) {
-            std::cout << "Erro: digite um número válido." << std::endl;
+        try {
+            valor = interpretarNumero(linha);
+        } catch (const std::invalid_argument& erro) {
+            std::cout << "Erro: " << erro.what() << std::endl;
             continue;
         }
         if (controle.definirLimite(nome, valor)) {
@@ -319,21 +320,6 @@ static void mostrarMenu() {
     std::cout << "Opção: ";
 }
 
-static void mostrarErroCarga(Persistencia::ResultadoCarga resultado,
-                             const std::string& caminho) {
-    if (resultado == Persistencia::ERRO_ABERTURA) {
-        std::cout << "Erro: o arquivo " << caminho
-                  << " existe, mas não pôde ser aberto." << std::endl;
-    } else if (resultado == Persistencia::ERRO_FORMATO) {
-        std::cout << "Erro: o arquivo " << caminho
-                  << " existe, mas contém dados inválidos." << std::endl;
-    }
-    std::cout << "O programa vai continuar em modo protegido." << std::endl;
-    std::cout << "Consultas estão disponíveis, mas alterações estão "
-                 "bloqueadas para não sobrescrever o arquivo original."
-              << std::endl;
-}
-
 static void tentarSalvar(const Persistencia& persistencia,
                          const ControleGastos& controle,
                          bool gravacaoPermitida) {
@@ -342,9 +328,12 @@ static void tentarSalvar(const Persistencia& persistencia,
                   << std::endl;
         return;
     }
-    if (!persistencia.salvar(controle)) {
-        std::cout << "Erro: não foi possível salvar os dados em "
-                  << persistencia.caminho() << "." << std::endl;
+    try {
+        persistencia.salvar(controle);
+        std::cout << "Dados salvos em " << persistencia.caminho() << "."
+                  << std::endl;
+    } catch (const std::exception& erro) {
+        std::cout << "Erro ao salvar os dados: " << erro.what() << std::endl;
     }
 }
 
@@ -353,11 +342,13 @@ void executar() {
     Persistencia persistencia("dados.txt");
     bool gravacaoPermitida = true;
 
-    Persistencia::ResultadoCarga carga = persistencia.carregar(controle);
-    if (carga == Persistencia::ERRO_ABERTURA ||
-        carga == Persistencia::ERRO_FORMATO) {
+    try {
+        persistencia.carregar(controle);
+    } catch (const std::exception& erro) {
         gravacaoPermitida = false;
-        mostrarErroCarga(carga, persistencia.caminho());
+        std::cout << "Erro ao carregar os dados: " << erro.what() << std::endl;
+        std::cout << "O programa continuará em modo protegido: consultas "
+                     "disponíveis e alterações bloqueadas." << std::endl;
     }
 
     std::cout << "Controle de Gastos Pessoais" << std::endl;
@@ -374,11 +365,14 @@ void executar() {
         }
 
         int opcao;
-        if (!interpretarInteiro(linha, opcao)) {
-            std::cout << "Erro: digite um número entre 1 e 8." << std::endl;
+        try {
+            opcao = interpretarInteiro(linha);
+        } catch (const std::invalid_argument& erro) {
+            std::cout << "Erro: " << erro.what() << std::endl;
             continue;
         }
 
+        try {
         if (opcao == 1) {
             cadastrarGasto(controle, gravacaoPermitida);
         } else if (opcao == 2) {
@@ -395,10 +389,11 @@ void executar() {
             categoriasUltrapassadas(controle);
         } else if (opcao == 8) {
             if (gravacaoPermitida) {
-                if (!persistencia.salvar(controle)) {
-                    std::cout << "Erro: não foi possível salvar os dados em "
-                              << persistencia.caminho()
-                              << ". Tente novamente ou corrija o problema."
+                try {
+                    persistencia.salvar(controle);
+                } catch (const std::exception& erro) {
+                    std::cout << "Erro ao salvar os dados: " << erro.what()
+                              << ". Corrija o problema e tente novamente."
                               << std::endl;
                     continue;
                 }
@@ -412,6 +407,10 @@ void executar() {
         } else {
             std::cout << "Erro: opção inválida. Digite um número entre 1 e 8."
                       << std::endl;
+        }
+        } catch (const std::exception& erro) {
+            std::cout << "Erro na operação: " << erro.what() << std::endl;
+            std::cout << "O programa continuará no menu." << std::endl;
         }
     }
 }
