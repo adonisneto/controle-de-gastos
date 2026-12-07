@@ -3,3 +3,5 @@ sistema.exe
 *.o
 *.db
 .DS_Store
+dados.txt
+dados.txt.tmp

@@ -11,6 +11,7 @@
 #include "ControleGastos.hpp"
 #include "Data.hpp"
 #include "Gasto.hpp"
+#include "Persistencia.hpp"
 
 static std::string reais(double valor) {
     std::ostringstream fluxo;
@@ -26,6 +27,10 @@ static std::string reais(double valor) {
 
 static bool lerLinha(std::string& linha) {
     return static_cast<bool>(std::getline(std::cin, linha));
+}
+
+static bool contemPontoEVirgula(const std::string& texto) {
+    return texto.find(';') != std::string::npos;
 }
 
 static bool interpretarInteiro(const std::string& linha, int& valor) {
@@ -83,25 +88,43 @@ static bool lerNomeCategoria(const std::string& titulo, std::string& nome) {
         if (!lerLinha(nome)) {
             return false;
         }
-        if (!nome.empty()) {
-            return true;
+        if (nome.empty()) {
+            std::cout << "Erro: o nome da categoria não pode ficar vazio."
+                      << std::endl;
+            continue;
         }
-        std::cout << "Erro: o nome da categoria não pode ficar vazio."
-                  << std::endl;
+        if (contemPontoEVirgula(nome)) {
+            std::cout << "Erro: o nome da categoria não pode conter ';'."
+                      << std::endl;
+            continue;
+        }
+        return true;
     }
 }
 
-static void cadastrarGasto(ControleGastos& controle) {
+static void cadastrarGasto(ControleGastos& controle, bool gravacaoPermitida) {
+    if (!gravacaoPermitida) {
+        std::cout << "Indisponível: o arquivo de dados não foi carregado e "
+                     "nada será salvo nesta execução."
+                  << std::endl;
+        return;
+    }
+
     std::string descricao;
     while (true) {
         std::cout << "Descrição: ";
         if (!lerLinha(descricao)) {
             return;
         }
-        if (!descricao.empty()) {
-            break;
+        if (descricao.empty()) {
+            std::cout << "Erro: a descrição não pode ficar vazia." << std::endl;
+            continue;
         }
-        std::cout << "Erro: a descrição não pode ficar vazia." << std::endl;
+        if (contemPontoEVirgula(descricao)) {
+            std::cout << "Erro: a descrição não pode conter ';'." << std::endl;
+            continue;
+        }
+        break;
     }
 
     double valor = 0;
@@ -229,7 +252,14 @@ static void maioresGastos(const ControleGastos& controle) {
     }
 }
 
-static void definirLimite(ControleGastos& controle) {
+static void definirLimite(ControleGastos& controle, bool gravacaoPermitida) {
+    if (!gravacaoPermitida) {
+        std::cout << "Indisponível: o arquivo de dados não foi carregado e "
+                     "nada será salvo nesta execução."
+                  << std::endl;
+        return;
+    }
+
     mostrarCategorias(controle);
 
     std::string nome;
@@ -289,8 +319,46 @@ static void mostrarMenu() {
     std::cout << "Opção: ";
 }
 
+static void mostrarErroCarga(Persistencia::ResultadoCarga resultado,
+                             const std::string& caminho) {
+    if (resultado == Persistencia::ERRO_ABERTURA) {
+        std::cout << "Erro: o arquivo " << caminho
+                  << " existe, mas não pôde ser aberto." << std::endl;
+    } else if (resultado == Persistencia::ERRO_FORMATO) {
+        std::cout << "Erro: o arquivo " << caminho
+                  << " existe, mas contém dados inválidos." << std::endl;
+    }
+    std::cout << "O programa vai continuar em modo protegido." << std::endl;
+    std::cout << "Consultas estão disponíveis, mas alterações estão "
+                 "bloqueadas para não sobrescrever o arquivo original."
+              << std::endl;
+}
+
+static void tentarSalvar(const Persistencia& persistencia,
+                         const ControleGastos& controle,
+                         bool gravacaoPermitida) {
+    if (!gravacaoPermitida) {
+        std::cout << "Nenhum dado foi salvo. O arquivo original foi preservado."
+                  << std::endl;
+        return;
+    }
+    if (!persistencia.salvar(controle)) {
+        std::cout << "Erro: não foi possível salvar os dados em "
+                  << persistencia.caminho() << "." << std::endl;
+    }
+}
+
 void executar() {
     ControleGastos controle;
+    Persistencia persistencia("dados.txt");
+    bool gravacaoPermitida = true;
+
+    Persistencia::ResultadoCarga carga = persistencia.carregar(controle);
+    if (carga == Persistencia::ERRO_ABERTURA ||
+        carga == Persistencia::ERRO_FORMATO) {
+        gravacaoPermitida = false;
+        mostrarErroCarga(carga, persistencia.caminho());
+    }
 
     std::cout << "Controle de Gastos Pessoais" << std::endl;
 
@@ -299,7 +367,9 @@ void executar() {
 
         std::string linha;
         if (!lerLinha(linha)) {
-            std::cout << std::endl << "Encerrando o programa." << std::endl;
+            std::cout << std::endl;
+            tentarSalvar(persistencia, controle, gravacaoPermitida);
+            std::cout << "Encerrando o programa." << std::endl;
             return;
         }
 
@@ -310,7 +380,7 @@ void executar() {
         }
 
         if (opcao == 1) {
-            cadastrarGasto(controle);
+            cadastrarGasto(controle, gravacaoPermitida);
         } else if (opcao == 2) {
             listarGastos(controle);
         } else if (opcao == 3) {
@@ -320,10 +390,23 @@ void executar() {
         } else if (opcao == 5) {
             maioresGastos(controle);
         } else if (opcao == 6) {
-            definirLimite(controle);
+            definirLimite(controle, gravacaoPermitida);
         } else if (opcao == 7) {
             categoriasUltrapassadas(controle);
         } else if (opcao == 8) {
+            if (gravacaoPermitida) {
+                if (!persistencia.salvar(controle)) {
+                    std::cout << "Erro: não foi possível salvar os dados em "
+                              << persistencia.caminho()
+                              << ". Tente novamente ou corrija o problema."
+                              << std::endl;
+                    continue;
+                }
+            } else {
+                std::cout
+                    << "Nenhum dado foi salvo. O arquivo original foi preservado."
+                    << std::endl;
+            }
             std::cout << "Encerrando o programa." << std::endl;
             return;
         } else {
